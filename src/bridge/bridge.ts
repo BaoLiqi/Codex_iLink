@@ -2515,14 +2515,22 @@ export class BridgeEngine {
         } catch {
           continue;
         }
+        if (thread.id !== undefined && thread.id !== lease.threadId) continue;
         const turn = findThreadTurn(thread, lease.turnId);
-        if (
-          isTerminalTurnStatus(turn?.status) &&
-          this.#leases.releaseStoppedDesktop({
-            threadId: lease.threadId,
-            turnId: lease.turnId,
-          })
-        ) {
+        if (!turn || !isTerminalTurnStatus(turn.status)) continue;
+        if (this.#leases.releaseStoppedDesktop({ threadId: lease.threadId, turnId: lease.turnId })) {
+          releasedWork = true;
+          continue;
+        }
+        // A second App Server can report a running turn as interrupted.
+        // Recover a lost Stop only from the exact, durably ended turn.
+        const { startedAt, completedAt } = turn;
+        if (thread.id === lease.threadId &&
+            typeof startedAt === "number" && Number.isSafeInteger(startedAt) && startedAt > 0 &&
+            typeof completedAt === "number" && Number.isSafeInteger(completedAt) &&
+            completedAt >= startedAt && completedAt >= Math.floor(lease.createdAtMs / 1000) &&
+            completedAt <= Math.floor(this.#now() / 1000) &&
+            this.#leases.recoverCompletedDesktop(lease)) {
           releasedWork = true;
         }
         continue;

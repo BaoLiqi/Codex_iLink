@@ -511,15 +511,20 @@ function transcriptShowsTerminalTurn(transcriptPath, threadId, lease) {
       }
       const event = record.payload;
       if (record.type !== "event_msg" || event?.turn_id !== lease.turnId) continue;
-      // A normal completion needs both the exact Stop and a durable end
-      // record. The host can omit Stop when the user interrupts the turn.
+      // Without Stop, require a durable completion no earlier than acquisition.
+      // Codex records seconds, whereas SQLite stores milliseconds.
       if (event.type === "turn_aborted" && event.reason === "interrupted") {
         finished = true;
       } else if (
         event.type === "task_complete" &&
-        lease.stopSeenAtMs !== null &&
         Number.isSafeInteger(event.completed_at) &&
-        event.completed_at > 0
+        event.completed_at > 0 &&
+        (lease.stopSeenAtMs !== null ||
+          (Number.isSafeInteger(event.started_at) &&
+            event.started_at > 0 &&
+            event.started_at <= event.completed_at &&
+            event.completed_at >= Math.floor(lease.createdAtMs / 1000) &&
+            event.completed_at <= Math.floor(Date.now() / 1000)))
       ) {
         finished = true;
       }
@@ -549,7 +554,10 @@ function isTranscriptPathForThread(transcriptPath, threadId) {
     if (!/^[A-Za-z]:[\\/][^:\0]+$/u.test(drivePath)) return false;
   }
   const name = basename(transcriptPath);
-  return name.startsWith("rollout-") && name.endsWith(`-${threadId}.jsonl`);
+  if (!name.startsWith("rollout-")) return false;
+  // A resumed rollout appends a UUID after the original thread ID.
+  const stem = name.replace(/_[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}(?=\.jsonl$)/iu, "");
+  return stem.endsWith("-" + threadId + ".jsonl");
 }
 
 function observeDesktopLease(database, threadId, turnId) {

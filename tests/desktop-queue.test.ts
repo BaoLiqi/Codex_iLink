@@ -265,6 +265,48 @@ test("a reply waits behind the desktop lease and is passed to the original write
   assert.equal(f.leases.getLease(threadId), null);
 });
 
+test("a persisted Desktop completion recovers a lost Stop after restart without replay", async (t) => {
+  const f = await fixture(t);
+  const turnId = "original-turn";
+  f.leases.tryAcquire({
+    threadId, turnId, operationId: turnId, createdAtMs: 2_500, owner: "desktop", instanceId: "desktop",
+  });
+  f.settings.now = 3_000;
+  await f.poll(1);
+  const turn = { id: turnId, status: "interrupted", startedAt: 1, completedAt: null as number | null };
+  f.turns.push(turn);
+  f.settings.now += 200_000;
+  await f.poll();
+  assert.equal(f.queued.length, 0);
+  turn.completedAt = 300;
+  await f.poll();
+  assert.equal(f.leases.getLease(threadId)?.turnId, turnId);
+  turn.status = "inProgress";
+  turn.completedAt = 3;
+  await f.poll();
+  assert.equal(f.leases.getLease(threadId)?.turnId, turnId);
+  turn.status = "completed";
+  turn.completedAt = 1;
+  await f.poll();
+  assert.equal(f.leases.getLease(threadId)?.turnId, turnId);
+  turn.completedAt = 3;
+  f.settings.readThreadId = "unrelated";
+  await f.poll();
+  assert.equal(f.leases.getLease(threadId)?.turnId, turnId);
+  f.settings.readThreadId = threadId;
+  turn.id = "different-turn";
+  await f.poll();
+  assert.equal(f.leases.getLease(threadId)?.turnId, turnId);
+  turn.id = turnId;
+  await f.restart();
+  assert.equal(f.leases.getLease(threadId), null);
+  assert.equal(f.queued.length, 1);
+  assert.equal(f.queued[0]?.threadId, threadId);
+  await f.poll();
+  assert.equal(f.queued.length, 1);
+  assert.equal(f.sent.length, 1, "only the original queue notice");
+});
+
 test("unavailable native queue keeps the bounded writer wait", async (t) => {
   const f = await fixture(t);
   f.settings.available = false;

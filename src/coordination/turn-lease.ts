@@ -228,6 +228,19 @@ export class SqliteTurnLeaseStore {
     return row?.held === 1;
   }
 
+  /** The caller verified persisted start and completion times for this exact turn. */
+  recoverCompletedDesktop(lease: TurnLease): boolean {
+    if (lease.owner !== "desktop" || lease.instanceId !== "desktop" ||
+        !lease.turnId || lease.operationId !== lease.turnId) return false;
+    const result = this.#database.prepare(`
+      DELETE FROM turn_leases
+      WHERE thread_id = ? AND owner = 'desktop' AND instance_id = 'desktop'
+        AND operation_id = ? AND turn_id = ? AND created_at_ms = ?
+        AND stop_seen_at_ms IS NULL
+    `).run(lease.threadId, lease.operationId, lease.turnId, lease.createdAtMs);
+    return Number(result.changes) === 1;
+  }
+
   /** Caller must first prove this exact Desktop turn is terminal. */
   releaseStoppedDesktop(input: Pick<MarkDesktopStopInput, "threadId" | "turnId">): boolean {
     assertSafeThreadId(input.threadId);

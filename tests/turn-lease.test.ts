@@ -66,6 +66,34 @@ test("Desktop and Bridge cannot both acquire the same thread lease", () => {
   }
 });
 
+test("lost Stop recovery cannot delete a replacement lease or race an exact Stop", (t) => {
+  const directory = mkdtempSync(join(tmpdir(), "ilink-recovery-"));
+  const path = join(directory, "state.sqlite");
+  const reader = new SqliteTurnLeaseStore(path);
+  const writer = new SqliteTurnLeaseStore(path);
+  t.after(() => {
+    reader.close();
+    writer.close();
+    rmSync(directory, { recursive: true, force: true });
+  });
+  const input = {
+    createdAtMs: 1, instanceId: "desktop", owner: "desktop" as const,
+    operationId: "a", turnId: "a", threadId: "shared",
+  };
+  assert.ok(writer.tryAcquire(input).acquired);
+  const old = reader.getLease(input.threadId)!;
+  assert.ok(writer.release(old));
+  assert.ok(writer.tryAcquire({ ...input, createdAtMs: 2 }).acquired);
+  assert.equal(reader.recoverCompletedDesktop(old), false);
+  const current = reader.getLease(input.threadId)!;
+  assert.ok(writer.markDesktopStop({ ...input, stoppedAtMs: 3 }));
+  assert.equal(reader.recoverCompletedDesktop(current), false);
+  assert.ok(writer.releaseStoppedDesktop(input));
+  assert.ok(writer.tryAcquire({ ...input, owner: "bridge", instanceId: "bridge" }).acquired);
+  assert.equal(reader.recoverCompletedDesktop(old), false);
+  assert.equal(reader.getLease(input.threadId)?.owner, "bridge");
+});
+
 test("leases can be read and enumerated with their exact release tokens", () => {
   const directory = mkdtempSync(join(tmpdir(), "codex-ilink-lease-read-"));
   const store = new SqliteTurnLeaseStore(join(directory, "state.sqlite"));

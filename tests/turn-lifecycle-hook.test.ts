@@ -256,6 +256,44 @@ test("a stopped Desktop turn can hand off before notification processing finishe
   assertBlocked(send("UserPromptSubmit", "c"));
 });
 
+test("a durable completion recovers a missing Stop on original and resumed rollouts", (t) => {
+  const folder = mkdtempSync(join(tmpdir(), "ilink-missing-stop-"));
+  t.after(() => rmSync(folder, { recursive: true, force: true }));
+  const db = join(folder, "state.sqlite");
+  const suffix = "019f6663-3fa7-7581-93d6-f8a5aee9a068";
+  const send = (id: string, path: string) =>
+    runHook(db, "UserPromptSubmit", {
+      hook_event_name: "UserPromptSubmit", session_id: threadId,
+      turn_id: id, transcript_path: path,
+    });
+  const original = join(folder, "rollout-" + threadId + ".jsonl");
+  const resumed = join(folder, "rollout-" + threadId + "_" + suffix + ".jsonl");
+  const now = Math.floor(Date.now() / 1000);
+  assertAllowed(send("a", original));
+  const record = (path: string, turn: string, start = now - 60, end = Math.floor(Date.now() / 1000)) =>
+    writeFileSync(path, JSON.stringify({
+      type: "event_msg",
+      payload: { type: "task_complete", turn_id: turn, started_at: start, completed_at: end },
+    }) + "\n");
+  record(original, "a", now - 90, now - 60);
+  assertBlocked(send("b", original));
+  record(original, "a", now + 3600);
+  assertBlocked(send("b", original));
+  record(original, "a");
+  assertAllowed(send("b", original));
+  const wrong = join(folder, "rollout-" + suffix + "_" + threadId + ".jsonl");
+  record(wrong, "b");
+  assertBlocked(send("c", wrong));
+  record(resumed, "a");
+  assertBlocked(send("c", resumed));
+  record(resumed, "b");
+  assertAllowed(send("c", toNamespacedPath(resumed)));
+  assertAllowed(runHook(db, "Stop", {
+    hook_event_name: "Stop", session_id: threadId, turn_id: "b",
+  }));
+  assertBlocked(send("d", resumed));
+});
+
 test("Windows local drive namespace paths support recovery without accepting device or UNC paths", {
   skip: process.platform !== "win32",
 }, (t) => {
